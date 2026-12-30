@@ -80,10 +80,12 @@
       google.accounts.id.prompt();
     }).catch(function(){ pesan("Tombol login Google gagal dimuat. Matikan pemblokir iklan untuk situs ini, lalu muat ulang."); }); });
   }
-  function tampilTolak(email){
+  function tampilTolak(email,kode){
     hapus();
-    layar('<p>Akun <b>'+esc(email||"ini")+'</b> belum terdaftar untuk membuka ISS Monitoring.</p>'+
-      '<p>Minta admin dashboard menambahkan email ini, lalu muat ulang halaman (berlaku paling lambat 5 menit).</p>'+
+    layar((kode==="level_off"
+      ?'<p>Akun <b>'+esc(email||"ini")+'</b> sudah terdaftar, tetapi levelnya belum diaktifkan untuk versi ini.</p>'
+      :'<p>Akun <b>'+esc(email||"ini")+'</b> belum terdaftar untuk membuka ISS Monitoring.</p>')+
+      '<p>Hubungi admin dashboard, lalu muat ulang halaman (perubahan berlaku paling lambat 5 menit).</p>'+
       '<button type="button" class="gl" id="ghganti">Login dengan akun lain</button>');
     siap(function(){ var b=document.getElementById("ghganti"); if(b) b.onclick=function(){
       try{ google.accounts.id.disableAutoSelect(); }catch(e){} tampilLogin(); }; });
@@ -95,7 +97,7 @@
       if(j&&j.ok){ var o={sesi:j.sesi,email:j.email,nama:j.nama,exp:j.exp}; simpan(o); relogin=false;
         if(MODE==="loader"){ pesan("Memuat dashboard…"); } else { tutupLayar(); pasangAkun(o); }
         sesiOk(o); return; }
-      if(j&&j.err==="no_access"){ tampilTolak(j.email); return; }
+      if(j&&(j.err==="no_access"||j.err==="level_off")){ tampilTolak(j.email,j.err); return; }
       pesan("Login gagal ("+((j&&j.err)||"tidak diketahui")+"). Coba lagi.");
     }).catch(function(){ pesan("Server tidak bisa dihubungi. Periksa koneksi lalu muat ulang halaman."); });
   }
@@ -104,7 +106,8 @@
       if(!document.getElementById("ghcss")){ var st=document.createElement("style"); st.id="ghcss"; st.textContent=css; document.head.appendChild(st); }
       var r=document.querySelector(".mh-r"); if(!r||document.querySelector(".ghacct")) return;
       var s=document.createElement("span"); s.className="ghacct";
-      s.innerHTML='<span title="Login sebagai">'+esc(o.email)+'</span><button type="button">Keluar</button>';
+      var lv=(window.__GH_AKSES&&window.__GH_AKSES.level)||"";
+      s.innerHTML='<span title="Login sebagai">'+esc(o.email)+(lv?' · '+esc(lv):'')+'</span><button type="button">Keluar</button>';
       s.querySelector("button").onclick=function(){ hapus(); try{ google.accounts.id.disableAutoSelect(); }catch(e){} location.reload(); };
       r.insertBefore(s,r.firstChild);
     });
@@ -117,13 +120,30 @@
     if(awal) layar('<p id="ghmsg">Memuat dashboard…</p>');
     (function muatApp(coba){
       sesiP.then(function(s){ return api({a:"app",sesi:s.sesi}); }).then(function(j){
-        if(j&&j.ok&&j.b64) return gunzip(j.b64).then(function(html){ document.open(); document.write(html); document.close(); });
+        if(j&&j.ok&&j.b64){ window.__GH_AKSES=j.akses||null;
+          return gunzip(j.b64).then(function(html){ document.open(); document.write(html); document.close(); }); }
         if(j&&j.err==="no_session"&&coba<2){ sesiHabis(); return muatApp(coba+1); }
-        if(j&&j.err==="no_access"){ tampilTolak(j.email); return; }
+        if(j&&(j.err==="no_access"||j.err==="level_off")){ tampilTolak(j.email,j.err); return; }
         pesan("Dashboard gagal dimuat ("+((j&&j.err)||"tidak diketahui")+"). Muat ulang halaman.");
       }).catch(function(){ pesan("Server tidak bisa dihubungi. Periksa koneksi lalu muat ulang halaman."); });
     })(0);
     return;
+  }
+
+  /* ---------- level akses (Tahap 2): sembunyikan halaman yang tidak boleh, alihkan link-nya ----------
+   * Penjaga sebenarnya di API (kunci data halaman terlarang ditolak, roster Racing tidak disisipkan); ini hanya tampilan.
+   * Nilai halaman = nilai <option> #mainsel; hasil = Daily/Weekly/Monthly. Hash per halaman = PH di tampilan. */
+  var HALV={leads:"leads",call:"call",today:"today",daily:"hasil",weekly:"hasil",monthly:"hasil",hold:"hold",extend:"extend",journey:"journey",racing:"racing",insentif:"insentif"};
+  var HASHP={"today":"today","call-effort":"call","leads":"leads","hold-layer-2":"hold","extend-baon":"extend","agent-journey":"journey","racing":"racing","insentif":"insentif"};
+  function halBoleh(p){ var a=window.__GH_AKSES; return !a||!a.hal||!p||a.hal.indexOf(p)>=0; }
+  function jagaHash(){ var h=(location.hash||"").replace(/^#/,""); if(!halBoleh(HASHP[h])) history.replaceState(null,"",location.pathname+location.search+"#summary"); }
+  if(MODE==="app"){
+    jagaHash(); window.addEventListener("hashchange",jagaHash);
+    siap(function(){
+      var sel=document.getElementById("mainsel"); if(!sel) return;
+      Array.prototype.slice.call(sel.querySelectorAll("option")).forEach(function(o){ if(!halBoleh(HALV[o.value])) o.remove(); });
+      Array.prototype.slice.call(sel.querySelectorAll("optgroup")).forEach(function(g){ if(!g.querySelector("option")) g.remove(); });
+    });
   }
 
   /* ---------- pengganti fetch data ---------- */
@@ -137,7 +157,8 @@
       if(j&&j.ok){ if(!j.b64) return nf(404);
         return gunzip(j.b64).then(function(t){ return {ok:true,status:200,json:function(){return Promise.resolve(JSON.parse(t))}}; }); }
       if(j&&j.err==="no_session"&&coba<2){ sesiHabis(); return ambil(k,coba+1); }
-      if(j&&j.err==="no_access"){ tampilTolak(j.email); return new Promise(function(){}); }
+      if(j&&(j.err==="no_access"||j.err==="level_off")){ tampilTolak(j.email,j.err); return new Promise(function(){}); }
+      if(j&&j.err==="forbidden") return nf(403);
       return nf(500);
     }).catch(function(){ return nf(500); });
   }
