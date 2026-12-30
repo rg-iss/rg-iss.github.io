@@ -1,33 +1,163 @@
 <!DOCTYPE html>
 <html lang="id">
 <head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="robots" content="noindex, nofollow">
-  <title>ISS Monitoring</title>
-  <style>
-    :root { --ink: #1f2933; --muted: #6b7280; --line: #e5e7eb; --accent: #0f766e; }
-    * { box-sizing: border-box; }
-    body {
-      margin: 0; min-height: 100vh; display: flex; align-items: center; justify-content: center;
-      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-      color: var(--ink); background: #f8fafc; padding: 24px;
-    }
-    main { max-width: 440px; width: 100%; background: #fff; border: 1px solid var(--line); border-radius: 12px; padding: 32px; }
-    .tag { display: inline-block; font-size: 12px; font-weight: 600; color: var(--accent); background: #ccfbf1; padding: 3px 10px; border-radius: 999px; }
-    h1 { font-size: 22px; margin: 14px 0 8px; }
-    p { color: var(--muted); line-height: 1.55; margin: 0 0 12px; font-size: 15px; }
-    footer { margin-top: 20px; padding-top: 14px; border-top: 1px solid var(--line); font-size: 13px; }
-    a { color: var(--accent); }
-  </style>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<title>ISS Monitoring</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wght@600;700&family=IBM+Plex+Sans:wght@400;500&display=swap">
+<style>html,body{margin:0;background:#f4f7f9}@media(prefers-color-scheme:dark){html,body{background:#0d1116}}</style>
+<script>
+(function(){
+  // Versi GitHub Pages (rg-iss.github.io), dua mode (CFG.mode):
+  //  - "loader": halaman publik di GitHub. Hanya layar login; setelah login, tampilan dashboard lengkap diambil dari API
+  //    (a:"app") lalu ditulis ke halaman ini. Tampilan memuat nama karyawan, jadi TIDAK boleh ada di GitHub (situs publik).
+  //  - "app": tampilan dashboard lengkap (disimpan di project Apps Script API sebagai Index.html).
+  //    fetch("data/*.json") artefak -> POST ke API dengan sesi 12 jam. Data dikirim gzip+base64 (sama dengan web app lama).
+  var CFG={"api_url": "https://script.google.com/macros/s/AKfycbwUa5flheeITomIkUhPU9GSP4ZjAbPGhzlL5-NOvsyMB8kZ_-q9BQkUlfgl4cywgPIE/exec", "client_id": "272904541180-jnuqf18svm80b6rvp8g1cb0oitvusu0b.apps.googleusercontent.com", "mode": "loader"};
+  var MODE=CFG.mode||"app";
+  var MAP={"data/weekly.json":"weekly","data/today.json":"today","data/daily.json":"daily","data/calleffort.json":"calleffort","data/leads.json":"leads","data/invoice.json":"invoice","data/hold.json":"hold","data/weeklyag.json":"weeklyag","data/dailyag.json":"dailyag","data/extend.json":"extend","data/journey.json":"journey","data/cecamp.json":"cecamp","data/events.json":"events","data/cecamph.json":"cecamph"};
+  var SKEY="iss.gh.sesi", HOP=/^[a-z0-9-]{1,40}$/, _f=(window.__ghFetch=window.__ghFetch||window.fetch.bind(window)), mem=null;
+  var nf=function(st){return {ok:false,status:st,json:function(){return Promise.resolve(null)}}};
+  function gunzip(b64){var bin=atob(b64),u=new Uint8Array(bin.length);for(var i=0;i<bin.length;i++)u[i]=bin.charCodeAt(i);
+    return new Response(new Blob([u]).stream().pipeThrough(new DecompressionStream("gzip"))).text();}
+
+  // Link lama ?hal=call-effort -> #call-effort (hash dibaca dashboard saat boot)
+  try{ var q=new URLSearchParams(location.search), h=q.get("hal")||q.get("page");
+    if(h&&HOP.test(h)&&!location.hash) history.replaceState(null,"",location.pathname+"#"+h); }catch(e){}
+
+  /* ---------- sesi ---------- */
+  function baca(){ var o=null; try{ o=JSON.parse(localStorage.getItem(SKEY)||"null"); }catch(e){ o=mem; }
+    return (o&&o.sesi&&o.exp>Date.now()+60000)?o:null; }
+  function simpan(o){ mem=o; try{ localStorage.setItem(SKEY,JSON.stringify(o)); }catch(e){} }
+  function hapus(){ mem=null; try{ localStorage.removeItem(SKEY); }catch(e){} }
+  var sesiP, sesiOk, relogin=false;
+  function baruP(){ sesiP=new Promise(function(r){ sesiOk=r; }); }
+  baruP();
+  function api(body){
+    return _f(CFG.api_url,{method:"POST",headers:{"Content-Type":"text/plain;charset=utf-8"},body:JSON.stringify(body)})
+      .then(function(r){ return r.json(); });
+  }
+
+  /* ---------- layar login ---------- */
+  var css="#ghlogin{position:fixed;inset:0;z-index:1000;display:flex;align-items:center;justify-content:center;padding:24px;"+
+    "background:var(--plane,#f4f7f9);font-family:'IBM Plex Sans',system-ui,sans-serif;color:var(--ink,#0e1620)}"+
+    "#ghlogin .gc{width:100%;max-width:400px;background:var(--surface,#fff);border:1px solid var(--border,#dde3ea);border-radius:14px;padding:30px 28px}"+
+    "#ghlogin h2{font-family:Archivo,system-ui,sans-serif;font-size:21px;margin:0 0 6px}"+
+    "#ghlogin p{color:var(--ink-2,#54616f);font-size:14px;line-height:1.55;margin:0 0 18px}"+
+    "#ghlogin .gb{min-height:44px}#ghlogin .gf{margin:20px 0 0;font-size:12px}#ghlogin a{color:var(--accent,#2a5fd6)}"+
+    "#ghlogin button.gl{font:inherit;font-size:14px;padding:8px 14px;border-radius:999px;border:1px solid var(--line,#d2dbe4);background:var(--surface,#fff);color:var(--ink,#0e1620);cursor:pointer}"+
+    ".ghacct{display:inline-flex;align-items:center;gap:8px;font-size:12px;color:var(--ink-2,#54616f);margin-right:10px}"+
+    ".ghacct button{font:inherit;font-size:12px;padding:3px 10px;border-radius:999px;border:1px solid var(--line,#d2dbe4);background:transparent;color:inherit;cursor:pointer}";
+  function siap(fn){ if(document.body) fn(); else document.addEventListener("DOMContentLoaded",fn); }
+  function esc(s){ return String(s==null?"":s).replace(/[&<>"]/g,function(c){return {"&":"&amp;","<":"&lt;",">":"&gt;","\"":"&quot;"}[c];}); }
+  var gisP=null;
+  function muatGis(){
+    if(gisP) return gisP;
+    gisP=new Promise(function(ok,no){ var s=document.createElement("script"); s.src="https://accounts.google.com/gsi/client";
+      s.async=true; s.onload=function(){
+        google.accounts.id.initialize({client_id:CFG.client_id,callback:onCred,auto_select:true,
+          cancel_on_tap_outside:false,use_fedcm_for_prompt:true,itp_support:true});
+        ok(); };
+      s.onerror=function(){ gisP=null; no(); }; document.head.appendChild(s); });
+    return gisP;
+  }
+  function layar(isiHtml){
+    siap(function(){
+      if(!document.getElementById("ghcss")){ var st=document.createElement("style"); st.id="ghcss"; st.textContent=css; document.head.appendChild(st); }
+      var d=document.getElementById("ghlogin");
+      if(!d){ d=document.createElement("div"); d.id="ghlogin"; d.setAttribute("role","dialog"); d.setAttribute("aria-modal","true"); document.body.appendChild(d); }
+      d.innerHTML='<div class="gc"><h2>ISS Monitoring</h2>'+isiHtml+'<p class="gf"><a href="privacy.html">Kebijakan Privasi</a></p></div>';
+    });
+  }
+  function pesan(t){ siap(function(){ var m=document.getElementById("ghmsg"); if(m) m.textContent=t; }); }
+  function tampilLogin(info){
+    layar('<p id="ghmsg">'+esc(info||"Login dengan akun Google yang terdaftar untuk membuka dashboard.")+'</p><div class="gb" id="ghbtn"></div>');
+    siap(function(){ muatGis().then(function(){
+      var b=document.getElementById("ghbtn"); if(!b) return;
+      google.accounts.id.renderButton(b,{theme:"outline",size:"large",shape:"pill",text:"signin_with",locale:"id",width:280});
+      google.accounts.id.prompt();
+    }).catch(function(){ pesan("Tombol login Google gagal dimuat. Matikan pemblokir iklan untuk situs ini, lalu muat ulang."); }); });
+  }
+  function tampilTolak(email){
+    hapus();
+    layar('<p>Akun <b>'+esc(email||"ini")+'</b> belum terdaftar untuk membuka ISS Monitoring.</p>'+
+      '<p>Minta admin dashboard menambahkan email ini, lalu muat ulang halaman (berlaku paling lambat 5 menit).</p>'+
+      '<button type="button" class="gl" id="ghganti">Login dengan akun lain</button>');
+    siap(function(){ var b=document.getElementById("ghganti"); if(b) b.onclick=function(){
+      try{ google.accounts.id.disableAutoSelect(); }catch(e){} tampilLogin(); }; });
+  }
+  function tutupLayar(){ var d=document.getElementById("ghlogin"); if(d) d.remove(); }
+  function onCred(resp){
+    pesan("Memeriksa akses…");
+    api({a:"login",idToken:resp.credential}).then(function(j){
+      if(j&&j.ok){ var o={sesi:j.sesi,email:j.email,nama:j.nama,exp:j.exp}; simpan(o); relogin=false;
+        if(MODE==="loader"){ pesan("Memuat dashboard…"); } else { tutupLayar(); pasangAkun(o); }
+        sesiOk(o); return; }
+      if(j&&j.err==="no_access"){ tampilTolak(j.email); return; }
+      pesan("Login gagal ("+((j&&j.err)||"tidak diketahui")+"). Coba lagi.");
+    }).catch(function(){ pesan("Server tidak bisa dihubungi. Periksa koneksi lalu muat ulang halaman."); });
+  }
+  function pasangAkun(o){
+    siap(function(){
+      if(!document.getElementById("ghcss")){ var st=document.createElement("style"); st.id="ghcss"; st.textContent=css; document.head.appendChild(st); }
+      var r=document.querySelector(".mh-r"); if(!r||document.querySelector(".ghacct")) return;
+      var s=document.createElement("span"); s.className="ghacct";
+      s.innerHTML='<span title="Login sebagai">'+esc(o.email)+'</span><button type="button">Keluar</button>';
+      s.querySelector("button").onclick=function(){ hapus(); try{ google.accounts.id.disableAutoSelect(); }catch(e){} location.reload(); };
+      r.insertBefore(s,r.firstChild);
+    });
+  }
+  var awal=baca();
+  if(awal){ sesiOk(awal); if(MODE!=="loader") pasangAkun(awal); } else tampilLogin();
+
+  /* ---------- mode loader: ambil tampilan dashboard setelah login ---------- */
+  if(MODE==="loader"){
+    if(awal) layar('<p id="ghmsg">Memuat dashboard…</p>');
+    (function muatApp(coba){
+      sesiP.then(function(s){ return api({a:"app",sesi:s.sesi}); }).then(function(j){
+        if(j&&j.ok&&j.b64) return gunzip(j.b64).then(function(html){ document.open(); document.write(html); document.close(); });
+        if(j&&j.err==="no_session"&&coba<2){ sesiHabis(); return muatApp(coba+1); }
+        if(j&&j.err==="no_access"){ tampilTolak(j.email); return; }
+        pesan("Dashboard gagal dimuat ("+((j&&j.err)||"tidak diketahui")+"). Muat ulang halaman.");
+      }).catch(function(){ pesan("Server tidak bisa dihubungi. Periksa koneksi lalu muat ulang halaman."); });
+    })(0);
+    return;
+  }
+
+  /* ---------- pengganti fetch data ---------- */
+  function sesiHabis(){
+    if(relogin) return; relogin=true; hapus(); baruP();
+    var g=document.querySelector(".ghacct"); if(g) g.remove();
+    tampilLogin("Sesi berakhir. Login lagi untuk melanjutkan.");
+  }
+  function ambil(k,coba){
+    return sesiP.then(function(s){ return api({a:"data",sesi:s.sesi,k:k}); }).then(function(j){
+      if(j&&j.ok){ if(!j.b64) return nf(404);
+        return gunzip(j.b64).then(function(t){ return {ok:true,status:200,json:function(){return Promise.resolve(JSON.parse(t))}}; }); }
+      if(j&&j.err==="no_session"&&coba<2){ sesiHabis(); return ambil(k,coba+1); }
+      if(j&&j.err==="no_access"){ tampilTolak(j.email); return new Promise(function(){}); }
+      return nf(500);
+    }).catch(function(){ return nf(500); });
+  }
+  window.fetch=function(url){
+    var k=MAP[url];
+    if(!k){ if(String(url).indexOf("data/")===0) return Promise.resolve(nf(404)); return _f.apply(window,arguments); }
+    return ambil(k,0);
+  };
+
+  // Kapabilitas artefak: download CSV dibuat lokal di browser; ekspor ke Google Sheets (mcp) belum tersedia.
+  window.claude={use:function(n){
+    if(n==="downloads") return Promise.resolve({save:function(o){
+      var a=document.createElement("a");a.href=URL.createObjectURL(new Blob([o.data],{type:"text/csv;charset=utf-8"}));
+      a.download=o.filename;document.body.appendChild(a);a.click();
+      setTimeout(function(){URL.revokeObjectURL(a.href);a.remove()},1500);return Promise.resolve();}});
+    return Promise.resolve(null);
+  }};
+})();
+
+</script>
 </head>
-<body>
-  <main>
-    <span class="tag">Sedang disiapkan</span>
-    <h1>ISS Monitoring</h1>
-    <p>Dashboard internal ISS Team Ruangguru. Halaman login dan dashboard sedang dalam tahap pengembangan.</p>
-    <p>Akses hanya untuk email yang terdaftar.</p>
-    <footer><a href="privacy.html">Kebijakan Privasi</a></footer>
-  </main>
-</body>
+<body></body>
 </html>
